@@ -18,6 +18,10 @@
 # Changelog #
 #############
 
+# April 4, 2026 (1.5.3)
+# * Fixed spaces in environmental paths [ahill]
+# * Fixed software requiring multiple patches [ahill]
+
 # February 25, 2026 (1.5.2)
 # + Added support for the YACC environment variable [ahill]
 # * Cleaned the script up to improve legibility [ahill]
@@ -168,23 +172,23 @@
 TT_DIR=${TT_DIR:-"$(pwd)/.treetap"}
 TT_PKGDIR=${TT_PKGDIR:-"$TT_DIR/packages"}
 TT_SYSROOT=${TT_SYSROOT:-/}
-TT_VERSION="1.5.2"
+TT_VERSION="1.5.3"
 
 #########################
 # Environment Variables #
 #########################
 
-export AR=${AR:-ar}
-export AS=${AS:-nasm}
-export CC=${CC:-clang}
-export CXX=${CXX:-clang++}
-export LD=${LD:-ld.lld}
-export NM=${NM:-nm}
-export OBJCOPY=${OBJCOPY:-objcopy}
-export OBJDUMP=${OBJDUMP:-objdump}
-export PKG_CONFIG=${PKG_CONFIG:-pkgconf}
-export STRIP=${STRIP:-strip}
-export YACC=${YACC:-byacc}
+export AR="${AR:-ar}"
+export AS="${AS:-nasm}"
+export CC="${CC:-clang}"
+export CXX="${CXX:-clang++}"
+export LD="${LD:-ld.lld}"
+export NM="${NM:-nm}"
+export OBJCOPY="${OBJCOPY:-objcopy}"
+export OBJDUMP="${OBJDUMP:-objdump}"
+export PKG_CONFIG="${PKG_CONFIG:-pkgconf}"
+export STRIP="${STRIP:-strip}"
+export YACC="${YACC:-byacc}"
 
 #####################
 # Utility Functions #
@@ -226,7 +230,7 @@ source_spec() {
     [ ! -f "$1" ] && (echo "source_spec: Specification file \"$1\" not found"; exit 1)
 
     # Zhu Li, do the thing!
-    . $1
+    . "$1"
 
     # Required Fields
     [ -z "$SRC_HASH" ] && (echo "source_spec: SRC_HASH is required but not defined"; exit 1)
@@ -240,7 +244,7 @@ source_spec() {
     fi
 
     # Optional Fields
-    [ -z "$SRC_FILENAME" ] && SRC_FILENAME=$(basename $SRC_URL)
+    [ -z "$SRC_FILENAME" ] && SRC_FILENAME=$(basename "$SRC_URL")
 
     # Environmental Variables
     TT_BINDIR=${TT_BINDIR:-/bin}
@@ -256,7 +260,7 @@ source_spec() {
     TT_STATEDIR=${TT_STATEDIR:-/var}
 
     # Attempt to guess TT_MICROARCH if it isn't defined
-    TT_ARCH=$(echo $TT_TARGET | cut -d"-" -f1)
+    TT_ARCH=$(echo "$TT_TARGET" | cut -d"-" -f1)
     if [ -z "$TT_MICROARCH" ]; then
         case "$TT_ARCH" in
         "x86_64") TT_MICROARCH="skylake";;
@@ -321,11 +325,11 @@ source_spec() {
 
     # NOTE: CMake doesn't like having a space in CC and CXX, so we manually
     #       define a few things if CCACHE is set. ~ahill
-    if [ ! -z "$CCACHE" ]; then
+    if [ -n "$CCACHE" ]; then
         TT_CMAKE_COMMON=$(echo "$TT_CMAKE_COMMON \
-            -DCMAKE_C_COMPILER=$(echo $CC | cut -d" " -f2) \
+            -DCMAKE_C_COMPILER=$(echo "$CC" | cut -d" " -f2) \
             -DCMAKE_C_COMPILER_LAUNCHER=$CCACHE \
-            -DCMAKE_CXX_COMPILER=$(echo $CXX | cut -d" " -f2)
+            -DCMAKE_CXX_COMPILER=$(echo "$CXX" | cut -d" " -f2)
             -DCMAKE_CXX_COMPILER_LAUNCHER=$CCACHE" | xargs)
     fi
 
@@ -351,110 +355,108 @@ source_spec() {
 
 # Installs a package to the sysroot
 package_install() {
-    [ ! -z "$2" ] && TT_SYSROOT=$2
-    package_check $1 $TT_SYSROOT
-    echo -n "Installing $(basename $1)... "
+    [ -n "$2" ] && TT_SYSROOT=$2
+    package_check "$1" "$TT_SYSROOT"
+    echo -n "Installing $(basename "$1")... "
     PUSHD=$(pwd)
-    cd $TT_SYSROOT
-    bsdcpio -iJ < $PKG_FULLPATH
-    cd $PUSHD
+    cd "$TT_SYSROOT"
+    bsdcpio -iJ < "$PKG_FULLPATH"
+    cd "$PUSHD"
     exit 0
 }
 
 # Uninstalls a package from the sysroot
 package_uninstall() {
-    [ ! -z "$2" ] && TT_SYSROOT=$2
-    package_check $1 $TT_SYSROOT
-    echo -n "Uninstalling $(basename $1)... "
+    [ -n "$2" ] && TT_SYSROOT=$2
+    package_check "$1" "$TT_SYSROOT"
+    echo -n "Uninstalling $(basename "$1")... "
     PUSHD=$(pwd)
-    cd $TT_SYSROOT
-    bsdcpio -iJt < $PKG_FULLPATH | tail -n +2 | sort -r | while read path; do
+    cd "$TT_SYSROOT"
+    bsdcpio -iJt < "$PKG_FULLPATH" | tail -n +2 | sort -r | while read path; do
         if [ -d "$path" ]; then
             rmdir --ignore-fail-on-non-empty "$path"
         else
             rm -f "$path"
         fi
     done
-    cd $PUSHD
+    cd "$PUSHD"
     exit 0
 }
 
 # Builds the source from the previously fetched tarball
 source_build() {
-    source_spec $1
+    source_spec "$1"
     if [ -f "$TT_PACKAGE" ]; then
         echo "Skipping build for $SRC_NAME $SRC_FULLVERSION"
         exit 0
     fi
-    mkdir -p $TT_BUILDDIR
-    mkdir -p $TT_INSTALLDIR
-    if [ ! -z "$SRC_PATCHES" ]; then
+    mkdir -p "$TT_BUILDDIR"
+    mkdir -p "$TT_INSTALLDIR"
+    if [ -n "$SRC_PATCHES" ]; then
         echo -n "Validating patches for $SRC_NAME $SRC_FULLVERSION... "
-        cd $(dirname $1)
-        echo "$SRC_PATCHES" | sha256sum -c - > /dev/null
-        # Is this even the right way to check a return value? ~ahill
-        if [ ! "$?" = "0" ]; then
+        cd "$(dirname "$1")"
+        if (echo "$SRC_PATCHES" | sha256sum -c - > /dev/null); then
             echo "Failed to validate patches for $SRC_NAME $SRC_FULLVERSION for $TT_MICROARCH ($TT_TARGET)"
             exit 1
         fi
-        echo $SRC_PATCHES | while read line; do
-            cp $(echo $line | cut -d" " -f2) $TT_BUILDDIR/
+        echo "$SRC_PATCHES" | while read line; do
+            cp "$(echo "$line" | cut -d" " -f2)" "$TT_BUILDDIR/"
         done
         echo "Done!"
     fi
     echo -n "Building $SRC_NAME $SRC_FULLVERSION for $TT_MICROARCH... "
     PUSHD=$(pwd)
-    cd $TT_BUILDDIR
+    cd "$TT_BUILDDIR"
     # Please don't use this in your build script. This is meant for
     # troubleshooting purposes. ~ahill
     TT_BUILD_LOG=$TT_BUILDDIR/build-$(date +%Y%m%d%H%M%S).log
-    echo "Build started with treetap $TT_VERSION at $(date)" > $TT_BUILD_LOG
-    build >> $TT_BUILD_LOG 2>&1
-    echo "Build finished at $(date)" >> $TT_BUILD_LOG
+    echo "Build started with treetap $TT_VERSION at $(date)" > "$TT_BUILD_LOG"
+    build >> "$TT_BUILD_LOG" 2>&1
+    echo "Build finished at $(date)" >> "$TT_BUILD_LOG"
     echo "Done!"
-    cd $TT_INSTALLDIR
+    cd "$TT_INSTALLDIR"
     echo -n "Archiving $SRC_NAME $SRC_FULLVERSION for $TT_MICROARCH... "
-    mkdir -p $TT_PKGDIR/$TT_MICROARCH
-    find | bsdcpio -Jo > $TT_PACKAGE
-    rm -rf $TT_INSTALLDIR
-    cd $PUSHD
+    mkdir -p "$TT_PKGDIR/$TT_MICROARCH"
+    find . | bsdcpio -Jo > "$TT_PACKAGE"
+    rm -rf "$TT_INSTALLDIR"
+    cd "$PUSHD"
     exit 0
 }
 
 # Fetches and verifies the integrity of the source tarball
 source_fetch() {
-    source_spec $1
-    mkdir -p $TT_BUILDDIR
+    source_spec "$1"
+    mkdir -p "$TT_BUILDDIR"
     PUSHD=$(pwd)
-    cd $TT_BUILDDIR/..
-    if [ -f $SRC_FILENAME ]; then
+    cd "$TT_BUILDDIR/.."
+    if [ -f "$SRC_FILENAME" ]; then
         if (echo "$SRC_HASH  $SRC_FILENAME" | sha256sum -c - > /dev/null); then
             echo "Skipping $SRC_FILENAME"
             exit 0
         else
-            rm -f $SRC_FILENAME
+            rm -f "$SRC_FILENAME"
         fi
     fi
     echo -n "Fetching $SRC_FILENAME... "
-    wget -O $SRC_FILENAME $SRC_URL
+    wget -O "$SRC_FILENAME" "$SRC_URL"
     echo "Done!"
     echo -n "Verifying $SRC_FILENAME... "
     echo "$SRC_HASH  $SRC_FILENAME" | sha256sum -c - > /dev/null
-    cd $PUSHD
+    cd "$PUSHD"
     echo "Done!"
     exit 0
 }
 
 # Purges the entire build directory for a source
 source_clean() {
-    source_spec $1
-    rm -rf $TT_BUILDDIR
+    source_spec "$1"
+    rm -rf "$TT_BUILDDIR"
     exit 0
 }
 
 # Prints a variable defined by treetap
 source_variable() {
-    source_spec $1
+    source_spec "$1"
     [ -z "$2" ] && (echo "source_variable: Variable name not given"; exit 1)
     eval "echo \${$2}"
     exit 0
@@ -465,11 +467,11 @@ source_variable() {
 ###############
 
 case "$1" in
-"build") source_build $2 ;;
-"clean") source_clean $2 ;;
-"fetch") source_fetch $2 ;;
-"install") package_install $2 $3 ;;
-"uninstall") package_uninstall $2 $3 ;;
-"variable") source_variable $2 $3 ;;
+"build") source_build "$2" ;;
+"clean") source_clean "$2" ;;
+"fetch") source_fetch "$2" ;;
+"install") package_install "$2" "$3" ;;
+"uninstall") package_uninstall "$2" "$3" ;;
+"variable") source_variable "$2" "$3" ;;
 *) help_message ;;
 esac
